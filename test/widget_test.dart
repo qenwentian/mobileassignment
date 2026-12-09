@@ -525,6 +525,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Admin Console'), findsOneWidget);
 
+    await tester.scrollUntilVisible(
+      find.text('Manage Users'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('Manage Users'));
     await tester.pumpAndSettle();
     expect(find.text('Alex Student'), findsOneWidget);
