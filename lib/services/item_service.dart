@@ -1,6 +1,72 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
+
 import '../models/item_model.dart';
 
+/// One delivery of the items list.
+class ItemsSnapshot {
+  const ItemsSnapshot(this.items, {this.fromCache = false});
+  final List<ItemModel> items;
+
+  /// True when the data came from the phone's copy because the server could
+  /// not be reached, which is how the app knows it is offline.
+  final bool fromCache;
+}
+
+/// Lost & found items stored in the Firestore `items` collection.
+///
+/// Firestore's offline mode (turned on in main.dart) does the offline work:
+/// every write below is applied to the phone's copy at once, survives the
+/// app being closed, and is sent to the server when the connection returns.
+/// The returned futures complete only once the server has accepted the
+/// change, so callers must not wait on them before updating the screen.
 class ItemService {
+  ItemService({FirebaseFirestore? firestore}) : _dbOverride = firestore;
+
+  final FirebaseFirestore? _dbOverride;
+
+  bool get _available => _dbOverride != null || Firebase.apps.isNotEmpty;
+  FirebaseFirestore get _db => _dbOverride ?? FirebaseFirestore.instance;
+  CollectionReference<Map<String, dynamic>> get _items =>
+      _db.collection('items');
+
+  Stream<ItemsSnapshot> watchItems() {
+    if (!_available) return const Stream<ItemsSnapshot>.empty();
+    return _items
+        .orderBy('postedAt', descending: true)
+        // Metadata changes tell us when items stop being "not synced" and
+        // when the connection drops or returns.
+        .snapshots(includeMetadataChanges: true)
+        .map(
+          (snap) => ItemsSnapshot(
+            snap.docs.map(ItemModel.fromFirestore).toList(),
+            fromCache: snap.metadata.isFromCache,
+          ),
+        );
+  }
+
+  /// A new document id, generated on the phone so it works offline.
+  String newId() => _available
+      ? _items.doc().id
+      : 'i${DateTime.now().microsecondsSinceEpoch}';
+
+  Future<void> create(ItemModel item) =>
+      _items.doc(item.id).set(item.toFirestore());
+
+  /// Security rules only accept this if nobody else's claim reached the
+  /// server first (transactions do not work offline, so the rules do the
+  /// check).
+  Future<void> claim(String itemId, String uid) =>
+      _items.doc(itemId).update({'claimedBy': uid});
+
+  Future<void> clearClaim(String itemId) =>
+      _items.doc(itemId).update({'claimedBy': null});
+
+  Future<void> markReturned(String itemId) =>
+      _items.doc(itemId).update({'isReturned': true});
+
+  Future<void> delete(String itemId) => _items.doc(itemId).delete();
+
   static const pins = <CampusPin>[
     CampusPin('Library', 'Main Library, 2nd Fl', .25, .25),
     CampusPin('Cafeteria', 'Student Center', .72, .28),
@@ -8,6 +74,8 @@ class ItemService {
     CampusPin('Science Bldg', '2nd Floor Hallway', .76, .62),
     CampusPin('Security Office', 'Campus Security Office Rm 104', .5, .45),
   ];
+  /// Sample items for demos and tests. In the app they are only added to
+  /// Firestore from the debug-only "Add demo items" button on the Admin tab.
   List<ItemModel> seed() {
     final n = DateTime.now();
     return [

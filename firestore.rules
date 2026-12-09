@@ -92,6 +92,78 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ---- Lost & found items ----
+    // Written from the app's offline mode: changes made without a connection
+    // reach the server later, possibly in a different order on different
+    // phones. Transactions do not work offline, so these rules are what stop
+    // two offline claims on the same item from both succeeding: the first
+    // to arrive wins, and the later one is refused and undone on its phone.
+
+    function isValidItem(data) {
+      return hasExactFields(data, [
+          'name', 'description', 'category', 'buildingId', 'locationDetail',
+          'status', 'postedAt', 'ownerId', 'hasPhoto', 'claimedBy', 'isReturned'
+        ]) &&
+        validStringLength(data.name, 1, 100) &&
+        validStringLength(data.description, 1, 1000) &&
+        data.category in ['Electronics', 'Wallets', 'Keys', 'Books', 'IDs', 'Other', 'ID Cards', 'Accessories'] &&
+        validStringLength(data.buildingId, 1, 60) &&
+        validStringLength(data.locationDetail, 1, 200) &&
+        data.status in ['lost', 'found'] &&
+        // The phone's clock, so offline posts keep their real time. Allow a
+        // little clock drift but no posts dated in the future.
+        data.postedAt is timestamp &&
+        data.postedAt <= request.time + duration.value(10, 'm') &&
+        data.ownerId is string &&
+        data.hasPhoto is bool &&
+        (data.claimedBy == null || data.claimedBy is string) &&
+        data.isReturned is bool;
+    }
+
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    match /items/{itemId} {
+      allow read: if isSignedIn();
+
+      // Post as yourself only, unclaimed and not returned.
+      allow create: if isSignedIn() &&
+        isValidItem(request.resource.data) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.claimedBy == null &&
+        request.resource.data.isReturned == false;
+
+      allow update: if isSignedIn() && isValidItem(request.resource.data) && (
+        // Claim: only if nobody's claim reached the server first.
+        (
+          changedOnly(['claimedBy']) &&
+          resource.data.claimedBy == null &&
+          resource.data.isReturned == false &&
+          resource.data.ownerId != request.auth.uid &&
+          request.resource.data.claimedBy == request.auth.uid
+        ) ||
+        // Admin: reject a pending claim.
+        (
+          changedOnly(['claimedBy']) &&
+          resource.data.claimedBy != null &&
+          resource.data.isReturned == false &&
+          request.resource.data.claimedBy == null &&
+          isAdmin()
+        ) ||
+        // Admin: approve a pending claim (mark returned).
+        (
+          changedOnly(['isReturned']) &&
+          resource.data.claimedBy != null &&
+          resource.data.isReturned == false &&
+          request.resource.data.isReturned == true &&
+          isAdmin()
+        )
+      );
+
+      allow delete: if isAdmin();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -48,7 +48,14 @@ class AuthService {
     if (_dbOverride == null && Firebase.apps.isEmpty) {
       return const Stream<UserModel?>.empty();
     }
-    return _users.doc(uid).snapshots().map(
+    return _users
+        .doc(uid)
+        .snapshots()
+        // Offline with no saved copy of the profile, Firestore reports a
+        // missing document. That does not mean the profile is gone, so wait
+        // for the server instead of signing the user out.
+        .where((doc) => doc.exists || !doc.metadata.isFromCache)
+        .map(
           (doc) => doc.exists && doc.data() != null
               ? UserModel.fromFirestore(doc)
               : null,

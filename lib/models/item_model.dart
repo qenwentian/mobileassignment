@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 enum ItemStatus { lost, found }
 
 class ItemModel {
@@ -17,6 +19,10 @@ class ItemModel {
   /// back to its owner. Returned items are hidden from the public feed/map.
   final bool isReturned;
 
+  /// True while a change to this item is saved on the phone but not yet
+  /// confirmed by the server (e.g. it was made offline).
+  final bool hasPendingWrites;
+
   const ItemModel({
     required this.id,
     required this.name,
@@ -30,29 +36,82 @@ class ItemModel {
     this.hasPhoto = false,
     this.claimedBy,
     this.isReturned = false,
+    this.hasPendingWrites = false,
   });
 
   bool get isClaimed => claimedBy != null;
 
   ItemModel copyWith({
+    String? id,
+    String? ownerId,
+    DateTime? postedAt,
     String? claimedBy,
     bool clearClaim = false,
     bool? isReturned,
+    bool? hasPendingWrites,
   }) =>
       ItemModel(
-        id: id,
+        id: id ?? this.id,
         name: name,
         description: description,
         category: category,
         buildingId: buildingId,
         locationDetail: locationDetail,
         status: status,
-        postedAt: postedAt,
-        ownerId: ownerId,
+        postedAt: postedAt ?? this.postedAt,
+        ownerId: ownerId ?? this.ownerId,
         hasPhoto: hasPhoto,
         claimedBy: clearClaim ? null : (claimedBy ?? this.claimedBy),
         isReturned: isReturned ?? this.isReturned,
+        hasPendingWrites: hasPendingWrites ?? this.hasPendingWrites,
       );
+
+  factory ItemModel.fromMap(
+    String id,
+    Map<String, dynamic> data, {
+    bool hasPendingWrites = false,
+  }) {
+    final posted = data['postedAt'];
+    return ItemModel(
+      id: id,
+      name: (data['name'] as String?) ?? '',
+      description: (data['description'] as String?) ?? '',
+      category: (data['category'] as String?) ?? 'Other',
+      buildingId: (data['buildingId'] as String?) ?? '',
+      locationDetail: (data['locationDetail'] as String?) ?? '',
+      status: data['status'] == 'found' ? ItemStatus.found : ItemStatus.lost,
+      postedAt: posted is Timestamp ? posted.toDate() : DateTime.now(),
+      ownerId: (data['ownerId'] as String?) ?? '',
+      hasPhoto: (data['hasPhoto'] as bool?) ?? false,
+      claimedBy: data['claimedBy'] as String?,
+      isReturned: (data['isReturned'] as bool?) ?? false,
+      hasPendingWrites: hasPendingWrites,
+    );
+  }
+
+  factory ItemModel.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) =>
+      ItemModel.fromMap(
+        doc.id,
+        doc.data() ?? const <String, dynamic>{},
+        hasPendingWrites: doc.metadata.hasPendingWrites,
+      );
+
+  /// postedAt uses the phone's clock rather than a server timestamp, so an
+  /// item posted offline gets its real posting time and sorts correctly
+  /// before it syncs.
+  Map<String, dynamic> toFirestore() => {
+        'name': name,
+        'description': description,
+        'category': category,
+        'buildingId': buildingId,
+        'locationDetail': locationDetail,
+        'status': status.name,
+        'postedAt': Timestamp.fromDate(postedAt),
+        'ownerId': ownerId,
+        'hasPhoto': hasPhoto,
+        'claimedBy': claimedBy,
+        'isReturned': isReturned,
+      };
 
   String get timeAgo {
     final d = DateTime.now().difference(postedAt);

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_app/main.dart';
@@ -151,6 +152,118 @@ class FakeAuthService extends AuthService {
   }
 }
 
+/// In-memory stand-in for the Firestore item store. Writes succeed at once
+/// unless [offline] is set, in which case they wait (like Firestore does)
+/// until [goOnline] is called.
+class FakeItemService extends ItemService {
+  FakeItemService({List<ItemModel>? seedItems})
+      : _items = [...(seedItems ?? ItemService().seed())];
+
+  final List<ItemModel> _items;
+  final _listeners = <MultiStreamController<ItemsSnapshot>>{};
+  final _waiting = <Completer<void>>[];
+  int _nextId = 1;
+
+  bool offline = false;
+
+  /// Makes the next claim fail as if another claim reached the server first.
+  bool rejectNextClaim = false;
+
+  @override
+  Stream<ItemsSnapshot> watchItems() =>
+      Stream<ItemsSnapshot>.multi((controller) {
+        _listeners.add(controller);
+        controller.addSync(_snapshot());
+        controller.onCancel = () => _listeners.remove(controller);
+      });
+
+  ItemsSnapshot _snapshot() =>
+      ItemsSnapshot(List.of(_items), fromCache: offline);
+
+  void _emit() {
+    for (final c in _listeners) {
+      c.addSync(_snapshot());
+    }
+  }
+
+  void goOnline() {
+    offline = false;
+    for (var i = 0; i < _items.length; i++) {
+      _items[i] = _items[i].copyWith(hasPendingWrites: false);
+    }
+    for (final w in _waiting) {
+      w.complete();
+    }
+    _waiting.clear();
+    _emit();
+  }
+
+  Future<void> _apply(void Function() change) {
+    change();
+    _emit();
+    if (!offline) return Future.value();
+    final c = Completer<void>();
+    _waiting.add(c);
+    return c.future;
+  }
+
+  void _update(String id, ItemModel Function(ItemModel) f) {
+    final i = _items.indexWhere((e) => e.id == id);
+    if (i >= 0) _items[i] = f(_items[i]).copyWith(hasPendingWrites: offline);
+  }
+
+  @override
+  String newId() => 'new-${_nextId++}';
+
+  @override
+  Future<void> create(ItemModel item) => _apply(
+        () => _items.insert(0, item.copyWith(hasPendingWrites: offline)),
+      );
+
+  @override
+  Future<void> claim(String itemId, String uid) {
+    if (rejectNextClaim) {
+      rejectNextClaim = false;
+      _emit(); // server copy wins: the local change is rolled back
+      return Future.error(FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'permission-denied',
+      ));
+    }
+    return _apply(() => _update(itemId, (i) => i.copyWith(claimedBy: uid)));
+  }
+
+  @override
+  Future<void> clearClaim(String itemId) =>
+      _apply(() => _update(itemId, (i) => i.copyWith(clearClaim: true)));
+
+  @override
+  Future<void> markReturned(String itemId) =>
+      _apply(() => _update(itemId, (i) => i.copyWith(isReturned: true)));
+
+  @override
+  Future<void> delete(String itemId) =>
+      _apply(() => _items.removeWhere((i) => i.id == itemId));
+}
+
+/// An ItemsViewModel already signed in as [uid], with items loaded.
+Future<ItemsViewModel> signedInItems([
+  FakeItemService? service,
+  String uid = 'u1',
+]) async {
+  final vm = ItemsViewModel(service ?? FakeItemService());
+  vm.bindUser(uid);
+  await tick();
+  return vm;
+}
+
+Future<void> tick() => Future<void>.delayed(Duration.zero);
+
+Widget app([FakeItemService? items]) => FinderApp(
+      authService: FakeAuthService(),
+      itemService: items ?? FakeItemService(),
+    );
+
 Future<void> login(
   WidgetTester tester, {
   String email = 'demo@univ.edu',
@@ -261,20 +374,20 @@ void main() {
   });
 
   testWidgets('FINDER starts at the login screen', (tester) async {
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     expect(find.text('FINDER'), findsOneWidget);
     expect(find.text('Sign In'), findsOneWidget);
   });
 
   testWidgets('empty login input displays a helpful error', (tester) async {
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     await tester.tap(find.text('Sign In'));
     await tester.pump();
     expect(find.text('Enter your campus email'), findsOneWidget);
   });
 
   testWidgets('demo login opens the main application', (tester) async {
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     await login(tester);
     expect(find.text('Campus Lost & Found'), findsOneWidget);
     expect(find.byType(NavigationBar), findsOneWidget);
@@ -284,7 +397,9 @@ void main() {
     tester,
   ) async {
     final fakeAuth = FakeAuthService();
-    await tester.pumpWidget(FinderApp(authService: fakeAuth));
+    await tester.pumpWidget(
+      FinderApp(authService: fakeAuth, itemService: FakeItemService()),
+    );
     await tester.tap(find.text('Need an account? Register'));
     await tester.pumpAndSettle();
     final fields = find.byType(TextField);
@@ -322,7 +437,7 @@ void main() {
   testWidgets('item card opens details and directions focus the map', (
     tester,
   ) async {
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     await login(tester);
     await tester.tap(find.text('MacBook Pro'));
     await tester.pumpAndSettle();
@@ -343,7 +458,7 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(720, 360));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     await login(tester);
     await tester.tap(find.text('Map'));
     await tester.pumpAndSettle();
@@ -357,7 +472,7 @@ void main() {
   });
 
   testWidgets('report form rejects empty required fields', (tester) async {
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     await login(tester);
     await tester.tap(find.text('Report').last);
     await tester.pumpAndSettle();
@@ -370,7 +485,7 @@ void main() {
   });
 
   testWidgets('valid report appears in the feed', (tester) async {
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     await login(tester);
     await tester.tap(find.text('Report').last);
     await tester.pumpAndSettle();
@@ -404,7 +519,7 @@ void main() {
   });
 
   testWidgets('logout returns to login', (tester) async {
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     await login(tester);
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
@@ -425,8 +540,8 @@ void main() {
     );
   });
 
-  test('search and category filters work together', () {
-    final vm = ItemsViewModel(ItemService());
+  test('search and category filters work together', () async {
+    final vm = await signedInItems();
     vm.setCategory('Electronics');
     vm.setQuery('earbuds');
     expect(vm.filtered.map((item) => item.name), ['Wireless Earbuds']);
@@ -434,8 +549,9 @@ void main() {
     expect(vm.filtered, isEmpty);
   });
 
-  test('publishing adds a report and claims update state only once', () {
-    final vm = ItemsViewModel(ItemService());
+  test('publishing adds a report and claims update state only once',
+      () async {
+    final vm = await signedInItems();
     const user = UserModel(
       id: 'u1',
       studentId: '1',
@@ -468,8 +584,8 @@ void main() {
     expect(auth.validateEmail(AuthService.builtInAdminEmail), isNull);
   });
 
-  test('item moderation is admin-only and handles claims', () {
-    final vm = ItemsViewModel(ItemService());
+  test('item moderation is admin-only and handles claims', () async {
+    final vm = await signedInItems();
     const admin = UserModel(
       id: 'admin-1',
       studentId: '2020-00001',
@@ -507,7 +623,7 @@ void main() {
   });
 
   testWidgets('normal users do not get an Admin tab', (tester) async {
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     await login(tester);
     expect(find.text('Admin'), findsNothing);
   });
@@ -515,7 +631,7 @@ void main() {
   testWidgets('built-in admin can open the console and manage users', (
     tester,
   ) async {
-    await tester.pumpWidget(FinderApp(authService: FakeAuthService()));
+    await tester.pumpWidget(app());
     await login(
       tester,
       email: AuthService.builtInAdminEmail,
@@ -539,5 +655,144 @@ void main() {
     await tester.tap(find.text('Make admin').last);
     await tester.pumpAndSettle();
     expect(find.text('Alex Student is now an admin.'), findsOneWidget);
+  });
+
+  test('items are only loaded while signed in', () async {
+    final vm = ItemsViewModel(FakeItemService());
+    addTearDown(vm.dispose);
+    expect(vm.all, isEmpty);
+    vm.bindUser('u1');
+    await tick();
+    expect(vm.all, isNotEmpty);
+    vm.bindUser(null);
+    expect(vm.all, isEmpty);
+  });
+
+  test('offline changes show as pending until the server confirms', () async {
+    final service = FakeItemService()..offline = true;
+    final vm = await signedInItems(service);
+    addTearDown(vm.dispose);
+    const user = UserModel(
+      id: 'u1',
+      studentId: '1',
+      name: 'Demo',
+      email: 'demo@univ.edu',
+    );
+    expect(vm.isOffline, isTrue);
+    vm.publish(
+      owner: user,
+      status: ItemStatus.found,
+      name: 'Green scarf',
+      category: 'Other',
+      buildingId: 'Library',
+      locationDetail: 'Front desk',
+      description: 'Wool scarf',
+      hasPhoto: false,
+    );
+    expect(vm.claim('i1', user), isNull);
+    final posted = vm.all.firstWhere((i) => i.name == 'Green scarf');
+    expect(posted.hasPendingWrites, isTrue);
+    expect(vm.byId('i1')!.claimedBy, 'u1');
+    expect(vm.pendingChanges, 2);
+
+    service.goOnline();
+    await tick();
+    expect(vm.isOffline, isFalse);
+    expect(vm.pendingChanges, 0);
+    expect(vm.all.any((i) => i.hasPendingWrites), isFalse);
+  });
+
+  test('a claim refused by the server is undone and reported', () async {
+    final service = FakeItemService()..rejectNextClaim = true;
+    final vm = await signedInItems(service);
+    addTearDown(vm.dispose);
+    final messages = <String>[];
+    vm.syncErrors.listen(messages.add);
+    const user = UserModel(
+      id: 'u1',
+      studentId: '1',
+      name: 'Demo',
+      email: 'demo@univ.edu',
+    );
+    expect(vm.claim('i1', user), isNull);
+    await tick();
+    expect(vm.byId('i1')!.isClaimed, isFalse);
+    expect(vm.pendingChanges, 0);
+    expect(messages.single, contains('may have claimed "MacBook Pro" first'));
+  });
+
+  testWidgets('offline report shows a not-synced tag and status strip', (
+    tester,
+  ) async {
+    final items = FakeItemService()..offline = true;
+    await tester.pumpWidget(app(items));
+    await login(tester);
+    expect(find.textContaining("You're offline"), findsOneWidget);
+
+    await tester.tap(find.text('Report').last);
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Red backpack');
+    await tester.enterText(fields.at(1), 'Library reading room');
+    await tester.enterText(fields.at(2), 'Red canvas bag with a name tag');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final dropdowns = find.byType(DropdownButtonFormField<String>);
+    await tester.ensureVisible(dropdowns.at(0));
+    await tester.pumpAndSettle();
+    await tester.tap(dropdowns.at(0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Other').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(dropdowns.at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(dropdowns.at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Library').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Publish Lost Report'));
+    await tester.tap(find.text('Publish Lost Report'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Red backpack'), findsOneWidget);
+    expect(find.text('NOT SYNCED'), findsOneWidget);
+    expect(find.textContaining('1 change will sync'), findsOneWidget);
+
+    items.goOnline();
+    await tester.pumpAndSettle();
+    expect(find.text('NOT SYNCED'), findsNothing);
+    expect(find.byKey(const Key('sync-status-banner')), findsNothing);
+  });
+
+  testWidgets('logging out with unsynced changes asks first', (tester) async {
+    final items = FakeItemService()..offline = true;
+    await tester.pumpWidget(app(items));
+    await login(tester);
+    await tester.tap(find.text('MacBook Pro'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Claim Item'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Claim saved'), findsOneWidget);
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('[ LOG OUT ]'));
+    await tester.tap(find.text('[ LOG OUT ]'));
+    await tester.pumpAndSettle();
+    expect(find.text('Log out with unsynced changes?'), findsOneWidget);
+    await tester.tap(find.text('Stay logged in'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign In'), findsNothing);
+
+    await tester.tap(find.text('[ LOG OUT ]'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Log out anyway'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign In'), findsOneWidget);
   });
 }

@@ -174,6 +174,10 @@ class AuthViewModel extends ChangeNotifier {
 
   Stream<List<UserModel>> watchAllUsers() => _service.watchAllUsers();
 
+  /// The signed-in account's id, or null when signed out. Firebase keeps the
+  /// sign-in on the phone, so this works offline and after a restart.
+  Stream<String?> get uidChanges => _service.authUidChanges();
+
   Future<String?> updateUserRole(String uid, UserRole role) async {
     if (!isAdmin) return 'Admin access required.';
     if (uid == _user?.id && role != UserRole.admin) {

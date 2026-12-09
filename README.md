@@ -55,7 +55,24 @@ Admins get an extra **Admin** tab with:
 - **Moderate Items**: filter posts; approve a pending claim (marks the item *Returned* and hides it from the feed/map),
   reject a claim, or delete a post.
 
-Note: items are still stored in memory (`ItemsViewModel`), so moderation changes last for the current app session only.
+Items are stored in the Firestore `items` collection, so a new project starts empty. Debug builds show an
+**Add demo items** button on the Admin tab that posts the sample items as the signed-in admin.
+
+## Offline mode
+
+Signed-in users can post, claim, and (admins) approve, reject or delete items with no connection. This uses
+Firestore's built-in offline mode (turned on in `initializeFirebase()` in `lib/main.dart`); no extra packages.
+
+- Changes show at once with a **NOT SYNCED** tag, survive closing the app, and upload automatically when the
+  connection returns. A strip under the app bar shows *You're offline* / *Syncing N changes…*.
+- Users stay signed in offline and after a restart. Logging in for the first time and registering need a connection.
+- **Two offline claims on the same item:** the first to reach the server wins. Transactions don't work offline,
+  so `firestore.rules` does this check; the losing claim is undone and that user sees a red message.
+- Logging out with unsynced changes asks first, because those changes would not be sent.
+- **Deploy the updated `firestore.rules`** (`firebase deploy --only firestore:rules`), or every item read/write is refused.
+- Photos are still simulated (`hasPhoto`). If you add real uploads with Firebase Storage, note that Storage does
+  **not** queue uploads offline: save the file locally, post the item with a "photo pending" flag, and upload when
+  back online.
 
 ## Local Firebase Emulators (Optional)
 

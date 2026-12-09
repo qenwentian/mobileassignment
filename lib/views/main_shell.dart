@@ -7,6 +7,7 @@ import 'feed_screen.dart';
 import 'map_screen.dart';
 import 'profile_screen.dart';
 import 'report_screen.dart';
+import 'widgets/sync_status_banner.dart';
 
 class MainShell extends StatelessWidget {
   const MainShell({super.key});
@@ -30,7 +31,12 @@ class MainShell extends StatelessWidget {
         title: const Text('FINDER'),
         automaticallyImplyLeading: false,
       ),
-      body: IndexedStack(index: index, children: pages),
+      body: Column(
+        children: [
+          const SyncStatusBanner(),
+          Expanded(child: IndexedStack(index: index, children: pages)),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
         onDestinationSelected: context.read<NavViewModel>().setIndex,

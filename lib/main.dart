@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -35,12 +36,19 @@ Future<void> initializeFirebase() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+  // Offline mode: keep a copy of the data on the phone and queue changes made
+  // without a connection. Must be set before anything else uses Firestore.
+  FirebaseFirestore.instance.settings = const Settings(
+    persistenceEnabled: true,
+    cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+  );
 }
 
 class FinderApp extends StatelessWidget {
-  const FinderApp({super.key, this.authService});
+  const FinderApp({super.key, this.authService, this.itemService});
 
   final AuthService? authService;
+  final ItemService? itemService;
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +57,15 @@ class FinderApp extends StatelessWidget {
         ChangeNotifierProvider(
           create: (_) => AuthViewModel(authService ?? AuthService()),
         ),
-        ChangeNotifierProvider(create: (_) => ItemsViewModel(ItemService())),
+        // Not lazy, so it is already following the sign-in state when the
+        // user logs in.
+        ChangeNotifierProvider(
+          lazy: false,
+          create: (context) => ItemsViewModel(
+            itemService ?? ItemService(),
+            authUid: context.read<AuthViewModel>().uidChanges,
+          ),
+        ),
         ChangeNotifierProvider(create: (_) => NavViewModel()),
       ],
       child: MaterialApp(

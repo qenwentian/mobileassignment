@@ -5,6 +5,7 @@ import '../viewmodels/auth_viewmodel.dart';
 import '../viewmodels/items_viewmodel.dart';
 import '../viewmodels/nav_viewmodel.dart';
 import 'widgets/item_card.dart';
+import 'widgets/sync_status_banner.dart';
 
 class ItemDetailsScreen extends StatelessWidget {
   const ItemDetailsScreen({super.key});
@@ -72,6 +73,10 @@ class ItemDetailsScreen extends StatelessWidget {
                               : 'Claim pending',
                           style: const TextStyle(color: AppColors.accent),
                         ),
+                      ],
+                      if (item.hasPendingWrites) ...[
+                        const SizedBox(width: 8),
+                        const NotSyncedTag(),
                       ],
                     ],
                   ),
@@ -142,7 +147,9 @@ class ItemDetailsScreen extends StatelessWidget {
                                 SnackBar(
                                   content: Text(
                                     err ??
-                                        'Claim sent. Security will verify your ownership.',
+                                        (vm.isOffline
+                                            ? "Claim saved. It will be sent when you're back online."
+                                            : 'Claim sent. Security will verify your ownership.'),
                                   ),
                                 ),
                               );

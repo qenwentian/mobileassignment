@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -126,6 +127,20 @@ class _AdminScreenState extends State<AdminScreen> {
             MaterialPageRoute(builder: (_) => const AdminItemsScreen()),
           ),
         ),
+        // Items now live in Firestore, so a new project starts empty.
+        // Debug builds can fill it with the sample items.
+        if (kDebugMode)
+          _NavTile(
+            icon: Icons.playlist_add_outlined,
+            title: 'Add demo items',
+            subtitle: 'Debug only: post the sample items as you',
+            onTap: () {
+              final err = context.read<ItemsViewModel>().addDemoItems(admin);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(err ?? 'Demo items added.')),
+              );
+            },
+          ),
       ],
     );
   }

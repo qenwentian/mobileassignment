@@ -44,7 +44,9 @@ class _ReportScreenState extends State<ReportScreen> {
     }
     setState(() => _isPublishing = true);
     try {
-      context.read<ItemsViewModel>().publish(
+      final items = context.read<ItemsViewModel>();
+      final offline = items.isOffline;
+      items.publish(
         owner: owner,
         status: _status,
         name: _name.text,
@@ -66,8 +68,12 @@ class _ReportScreenState extends State<ReportScreen> {
       });
       context.read<NavViewModel>().setIndex(0);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Published. Your report is now in the feed.'),
+        SnackBar(
+          content: Text(
+            offline
+                ? "Saved. Your report is in the feed and will upload when you're back online."
+                : 'Published. Your report is now in the feed.',
+          ),
         ),
       );
     } catch (error) {

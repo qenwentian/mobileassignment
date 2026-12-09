@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../models/item_model.dart';
 import '../../theme.dart';
+import 'sync_status_banner.dart';
 
 class StatusTag extends StatelessWidget {
   const StatusTag(this.status, {super.key});
@@ -58,6 +59,10 @@ class ItemCard extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
+                ],
+                if (item.hasPendingWrites) ...[
+                  const SizedBox(width: 8),
+                  const NotSyncedTag(),
                 ],
                 const Spacer(),
                 Text(

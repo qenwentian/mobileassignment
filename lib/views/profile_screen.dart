@@ -33,7 +33,8 @@ class ProfileScreen extends StatelessWidget {
                 child: ListTile(
                   leading: Icon(Icons.notifications_outlined),
                   title: Text('Notifications'),
-                  subtitle: Text('Settings will appear here in a later release.'),
+                  subtitle:
+                      Text('Settings will appear here in a later release.'),
                 ),
               ),
             ),
@@ -73,46 +74,80 @@ class ProfileScreen extends StatelessWidget {
             foregroundColor: AppColors.lost,
             side: const BorderSide(color: AppColors.lost),
           ),
-          onPressed: () {
-            context.read<NavViewModel>().reset();
-            context.read<AuthViewModel>().logout(); // root swaps to Login
-          },
+          onPressed: () => _logout(context),
           child: const Text('[ LOG OUT ]'),
         ),
       ],
     );
   }
 
-  Widget _section(BuildContext context, String title, List<ItemModel> list,
-      String empty) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
+  Future<void> _logout(BuildContext context) async {
+    final pending = context.read<ItemsViewModel>().pendingChanges;
+    if (pending > 0) {
+      final changes = '$pending change${pending == 1 ? '' : 's'}';
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Log out with unsynced changes?'),
+          content: Text(
+            '$changes on this phone have not reached the server yet. '
+            'If you log out now they will not be sent, and may be lost. '
+            'Connect to the internet and wait for syncing to finish to keep them.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Stay logged in'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Log out anyway',
+                  style: TextStyle(color: AppColors.lost)),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !context.mounted) return;
+    }
+    context.read<NavViewModel>().reset();
+    context.read<AuthViewModel>().logout(); // root swaps to Login
+  }
+
+  Widget _section(
+      BuildContext context, String title, List<ItemModel> list, String empty) {
+    // Material (not a coloured Container) so the ExpansionTile's ListTile
+    // can paint its ink on it.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          title: Text(title),
-          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-          children: list.isEmpty
-              ? [
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(empty,
-                        style: const TextStyle(color: AppColors.muted)),
-                  )
-                ]
-              : [
-                  for (final i in list)
-                    ItemCard(
-                      item: i,
-                      onTap: () => Navigator.pushNamed(context, '/details',
-                          arguments: i.id),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: AppColors.border),
+        ),
+        child: Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            title: Text(title),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+            children: list.isEmpty
+                ? [
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(empty,
+                          style: const TextStyle(color: AppColors.muted)),
                     )
-                ],
+                  ]
+                : [
+                    for (final i in list)
+                      ItemCard(
+                        item: i,
+                        onTap: () => Navigator.pushNamed(context, '/details',
+                            arguments: i.id),
+                      )
+                  ],
+          ),
         ),
       ),
     );
